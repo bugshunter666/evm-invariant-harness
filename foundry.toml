@@ -1,0 +1,15 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+libs = ["lib"]
+solc_version = "0.8.24"
+optimizer = true
+optimizer_runs = 200
+
+# Invariant runs are the slow part. Depth x runs x calls per run is the real
+# cost, so start small, get the invariants right, then raise it in CI.
+[invariant]
+runs = 32
+depth = 32
+fail_on_revert = false
