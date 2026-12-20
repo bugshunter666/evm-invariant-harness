@@ -1,5 +1,7 @@
 # evm-invariant-harness
 
+[![test](https://github.com/bugshunter666/evm-invariant-harness/actions/workflows/test.yml/badge.svg)](https://github.com/bugshunter666/evm-invariant-harness/actions/workflows/test.yml)
+
 A small lab for finding the bugs that no single function call shows: the
 accounting drift after ten deposits and nine withdrawals, the share price that
 can be pushed, the pot that pays out of another pot's escrow.
