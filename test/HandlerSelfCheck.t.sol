@@ -27,7 +27,7 @@ contract HandlerSelfCheck is Test {
     function test_handlerDepositMovesFundsAndGhosts() public {
         handler.deposit(0, 100e18);
         address actor = handler.actorAt(0);
-        assertEq(handler.ghostDeposited(actor), 100e18, "ghost deposit");
+        assertEq(handler.ghostIn(actor), 100e18, "ghost deposit");
         assertEq(vault.sharesOf(actor), 100e18, "shares");
         assertEq(token.balanceOf(address(vault)), 100e18, "vault balance");
     }
@@ -36,7 +36,7 @@ contract HandlerSelfCheck is Test {
         handler.deposit(0, 100e18);
         handler.redeem(0, 40e18);
         address actor = handler.actorAt(0);
-        assertEq(handler.ghostRedeemed(actor), 40e18, "ghost redeem");
+        assertEq(handler.ghostOut(actor), 40e18, "ghost redeem");
         assertEq(token.balanceOf(actor), 1_000e18 - 100e18 + 40e18, "actor balance");
         assertEq(vault.totalAssets(), 60e18, "total assets");
     }
@@ -45,6 +45,6 @@ contract HandlerSelfCheck is Test {
         // An amount far above the actor's balance must be clamped, not reverted.
         handler.deposit(0, 1e30);
         address actor = handler.actorAt(0);
-        assertEq(handler.ghostDeposited(actor), 1_000e18, "clamped to balance");
+        assertEq(handler.ghostIn(actor), 1_000e18, "clamped to balance");
     }
 }

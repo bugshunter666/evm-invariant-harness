@@ -1,25 +1,26 @@
 # evm-invariant-harness
 
-A fork-based invariant testing template for Solidity. You describe what must
-always be true about a deployed contract, Foundry calls it thousands of times
-with inputs a real user could send, and the run fails the moment one of those
+A small lab for finding the bugs that no single function call shows: the
+accounting drift after ten deposits and nine withdrawals, the share price that
+can be pushed, the pot that pays out of another pot's escrow.
+
+You state what must always be true. Foundry calls your handler thousands of
+times with inputs a real user could send. The run fails the moment one of those
 statements stops holding.
 
-Invariant testing is how you find the bug that no single function call shows:
-the accounting drift after ten deposits and nine withdrawals, the share price
-that can be pushed, the pot that pays out of another pot's escrow.
+The repo is built so that a stranger can copy a handler, point it at their own
+contract, and have a working invariant suite the same afternoon. Everything it
+ships with runs offline: no RPC, no API key, no fork.
 
 ## Quick start
 
 ```bash
 git clone https://github.com/bugshunter666/evm-invariant-harness
 cd evm-invariant-harness
-forge install            # or: git submodule update --init --recursive
-forge test               # offline suite: 4 tests, 4 invariants, no network
+forge test            # offline suite: 6 tests, 4 invariants, no network
 ```
 
-The offline suite uses a mock token and a mock vault, so it runs anywhere with
-no RPC and no API key. The fork suite skips itself unless you give it a target:
+The fork suite skips itself unless you give it a target:
 
 ```bash
 RPC_URL=https://... \
@@ -28,101 +29,119 @@ FORK_BLOCK=21500000 \
 forge test --match-contract InvariantFork -vv
 ```
 
-`FORK_BLOCK` is optional, but pin it. Without a pinned block the chain head
-moves under you and a run that passed cannot be repeated.
+`FORK_BLOCK` is optional, but pin it. Without a pinned block the chain head moves
+under you and a run that passed cannot be repeated.
+
+## The method, in five steps
+
+1. **Name the money.** Before reading code, write down what value the contract
+   holds, who can move it, and what stops them. An invariant that does not
+   mention value is a linter, not a test.
+2. **Write the handler.** The handler is the only contract the fuzzer may call.
+   Every function in it must be something a real user could do: bounded amounts,
+   funded actors, no calls a live system would reject for an unrelated reason.
+3. **Keep a ghost ledger.** Record every inflow and outflow as it happens, in
+   the handler, because the contract's own totals are exactly what you are
+   testing. Invariants then compare what happened with what the contract claims.
+4. **State the invariants** against the ghost ledger and the token balances, not
+   only against the contract's view of itself.
+5. **Prove the suite can fail.** Run the same invariants against a deliberately
+   broken copy. If they still pass, the suite is decoration. This repo ships
+   that proof in `test/Falsifiability.t.sol`.
 
 ## Layout
 
 ```
+src/harness/Actors.sol         a fixed cast of funded actors, and useActor
+src/harness/GhostLedger.sol    per-actor and total inflow/outflow accounting
+src/harness/HandlerBase.sol    Actors + GhostLedger + bounded amounts + selector targeting
+src/harness/InvariantBase.sol  fork selection that skips instead of pretending,
+                               plus assertCovers / assertSumEquals / assertConserved
 src/mocks/MockToken.sol        minimal ERC20
-src/mocks/MockVault.sol        share vault used by the offline example
-test/harness/HandlerBase.sol   actors, pranks, bounded inputs
-test/harness/InvariantBase.sol fork selection that skips instead of pretending
-test/InvariantVault.t.sol      offline example: four invariants over a vault
-test/InvariantFork.t.sol       fork example: generic ERC20 handler, skips without env
-test/HandlerSelfCheck.t.sol    drives the handler by hand so a dead handler fails loudly
+src/mocks/MockVault.sol        share vault, rounds in its own favour
+src/mocks/MockVaultBuggy.sol   the same vault missing one bookkeeping line
+test/InvariantVault.t.sol      the worked example: handler, ghosts, four invariants
+test/Falsifiability.t.sol      the same invariants catching the broken vault
+test/HandlerSelfCheck.t.sol    proof the handler actually does something
+test/InvariantFork.t.sol       generic ERC20 handler against a real deployment
 ```
 
-## The four invariants in the example
+`test/harness/HandlerBase.sol` and `test/harness/InvariantBase.sol` still exist
+and re-export the `src/harness` contracts, so older links keep working.
 
-Over `MockVault`, with three actors depositing and redeeming:
+## Writing a handler
 
-1. `vaultBalanceEqualsTotalAssets`: the tokens the vault holds equal the assets
-   it claims to hold. A vault reporting more than it owns is insolvent.
-2. `sharesSumEqualsTotalShares`: every share belongs to someone. If
-   `totalShares` exceeds the sum of holders' shares, a path is minting value
-   from nothing.
-3. `noActorProfits`: no actor redeems more than they deposited, tracked in
-   ghost variables on the handler rather than read back from the vault. This is
-   the money-conservation invariant and it is the one that catches rounding and
-   share-price manipulation.
-4. `vaultCoversEveryShare`: the vault can pay out every outstanding share at the
-   current price.
+```solidity
+contract VaultHandler is HandlerBase {
+    MockVault public immutable vault;
+    MockToken public immutable token;
 
-These hold on `MockVault` by construction, which is the point: the example is a
-known-good target. To see the harness catch something, make the mock pay out one
-token too many in `redeem` and rerun. The third invariant fails with the exact
-numbers, which is what a real finding looks like:
+    constructor(MockVault vault_, MockToken token_) {
+        vault = vault_;
+        token = token_;
+        _addActors(3);
+    }
 
+    function deposit(uint256 actorSeed, uint256 amount) external useActor(actorSeed) {
+        uint256 balance = token.balanceOf(currentActor);
+        amount = _boundAmount(amount, balance);
+        if (amount == 0) return;              // nothing to spend, not a failure
+        token.approve(address(vault), amount);
+        uint256 shares = vault.deposit(amount);
+        _recordIn(currentActor, amount);      // ghost accounting, same call
+        assertGt(shares, 0);                  // the handler's own postcondition
+    }
+}
 ```
-[FAIL: actor redeemed more than deposited: 1000000000000000001 > 1000000000000000000]
-invariant_noActorProfits
-```
 
-## Pointing it at a real target
+Three rules that matter more than they look:
 
-1. Fork the chain the contract actually runs on, at the block you care about,
-   and set `TARGET` to the deployed address. Test the deployment, not the
-   repository. A repository can be behind the deployment, and that gap is itself
-   worth reporting.
-2. Write the handler. It exposes only calls a real user or role could make, with
-   every amount bounded by something real: the balance the actor holds on the
-   fork, the debt the market allows, the cap the contract enforces. Give actors
-   funds with `deal` (or `BALANCE_SLOT` when the token is a proxy and `deal`
-   cannot find the slot).
-3. Write the invariants. Start from what the protocol promises in its own docs,
-   not from what the code happens to do. Then check the ones you can falsify:
-   money conservation, share accounting, permissions, and totals that must equal
-   the sum of their parts.
+- **Bound to what the actor actually has.** A fuzzer that spends its budget on
+  `transferFrom` reverts explores nothing. `_boundAmount` returns 0 instead of
+  reverting, so the call is a cheap no-op.
+- **Record the ghost in the same call as the action.** If a path can move value
+  without passing through the ledger, every invariant that uses the ledger is
+  blind to that path.
+- **Target selectors, not the whole contract.** `_targetSelectors` keeps the
+  call budget on functions that change state instead of view helpers.
 
-## Handler rules
+## The worked example
 
-- **Bound every input.** `bound(x, min, max)` where max is a live balance or a
-  real limit. Unbounded inputs produce calls no user could make, and the fuzzer
-  spends its budget on reverts.
-- **Keep ghost accounting.** Deposit totals, value out, per actor. The contract
-  does not expose what it owes each user, and an invariant that only reads the
-  contract's own view of itself can only catch internal inconsistency.
-- **`fail_on_revert = false`.** A handler will still produce some reverting
-  calls. With reverts treated as failures, the first one ends the run and you
-  learn nothing. Reverts that matter get asserted inside the handler instead.
-- **`targetSelector`.** Restrict the fuzzer to the handler's own functions. Left
-  open, it will call the handler's getters and burn the run.
-- **Prove the handler runs.** An invariant is also evaluated before the first
-  call, so "the handler did something" cannot be an invariant. Put it in
-  `afterInvariant()`, which runs once at the end, and check the calls table in
-  `-vv` output. A handler that never runs passes every invariant.
+`test/InvariantVault.t.sol` points the harness at a share vault and asserts four
+things:
 
-## Pitfalls
+| invariant | what it catches |
+|---|---|
+| `invariant_vaultBalanceEqualsTotalAssets` | the vault reporting assets it does not hold |
+| `invariant_sharesSumEqualsTotalShares` | shares minted outside the accounting |
+| `invariant_noActorProfits` | anyone redeeming more than they put in |
+| `invariant_vaultCoversEveryShare` | a share price pushed above what the vault can pay |
 
-- An invariant that restates the code passes forever. If you can derive it from
-  one function body, it is not an invariant.
-- Time and price. If the bug needs a week to pass or the oracle to move, the
-  handler has to `vm.warp` and the harness has to model the oracle. Otherwise
-  the run never reaches the state you care about.
-- Fork tests are slow. Thirty-two runs at depth 32 is about a minute against a
-  public RPC. Raise `[invariant] runs` and `depth` in `foundry.toml` for CI, not
-  for every iteration.
-- A green run is not a clean bill of health. It says the statements you wrote
-  survived the calls you allowed.
+## Proof that it can fail
 
-## What this does not do
+`test/Falsifiability.t.sol` runs one deposit and one redeem against two vaults
+that differ by a single line: `MockVaultBuggy` never reduces `totalAssets` when
+it pays out. The correct vault keeps its books equal to its balance. The broken
+one ends the round trip holding zero tokens while still reporting `1e18` in
+assets, and the solvency invariant catches exactly that.
 
-- No formal proof. This is testing with a good search strategy.
-- No economic modelling: no liquidations under stress, no oracle manipulation
-  beyond what the handler can express.
-- Not a substitute for reading the code and the deployment.
+This is the part to copy into your own suite. An invariant run that has never
+failed tells you nothing; one that fails on a known-broken copy and passes on the
+correct one is evidence.
+
+## What it does not do
+
+- It does not prove correctness. It finds counterexamples to the statements you
+  wrote, and only those. An invariant nobody wrote is a bug nobody found.
+- The handler decides what is reachable. If a path cannot be expressed as a
+  handler function, the fuzzer will never take it.
+- Fork tests depend on a third-party RPC and a block that must be pinned. A run
+  against a moving head is not reproducible.
+- It ships no target contracts beyond the mocks. Point it at your own.
+- `fail_on_revert = false` in `foundry.toml`: reverts are the fuzzer's way of
+  learning bounds. If your handler reverts on ordinary input, that is a handler
+  bug, not a finding.
 
 ## License
 
-MIT.
+MIT

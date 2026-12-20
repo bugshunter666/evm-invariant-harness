@@ -12,10 +12,6 @@ contract VaultHandler is HandlerBase {
     MockVault public immutable vault;
     MockToken public immutable token;
 
-    uint256 public ghostDepositedTotal;
-    uint256 public ghostRedeemedTotal;
-    mapping(address => uint256) public ghostDeposited;
-    mapping(address => uint256) public ghostRedeemed;
 
     constructor(MockVault vault_, MockToken token_) {
         vault = vault_;
@@ -29,8 +25,7 @@ contract VaultHandler is HandlerBase {
         amount = bound(amount, 1, balance);
         token.approve(address(vault), amount);
         uint256 shares = vault.deposit(amount);
-        ghostDepositedTotal += amount;
-        ghostDeposited[currentActor] += amount;
+        _recordIn(currentActor, amount);
         // Shares are the receipt; the invariant checks that they add up.
         assertGt(shares, 0);
     }
@@ -40,8 +35,7 @@ contract VaultHandler is HandlerBase {
         if (held == 0) return;
         shares = bound(shares, 1, held);
         uint256 assets = vault.redeem(shares);
-        ghostRedeemedTotal += assets;
-        ghostRedeemed[currentActor] += assets;
+        _recordOut(currentActor, assets);
     }
 }
 
@@ -94,8 +88,7 @@ contract InvariantVault is InvariantBase {
     /// that catches rounding and share-price manipulation.
     function invariant_noActorProfits() public view {
         for (uint256 i; i < actorList.length; ++i) {
-            address actor = actorList[i];
-            assertLe(handler.ghostRedeemed(actor), handler.ghostDeposited(actor), "actor redeemed more than deposited");
+            assertLe(handler.ghostOut(actorList[i]), handler.ghostIn(actorList[i]), "actor redeemed more than deposited");
         }
     }
 
@@ -103,7 +96,7 @@ contract InvariantVault is InvariantBase {
     /// the first call, so this has to live in afterInvariant rather than in an
     /// invariant_ function.
     function afterInvariant() public view {
-        assertGt(handler.ghostDepositedTotal(), 0, "handler never deposited");
+        assertGt(handler.ghostInTotal(), 0, "handler never deposited");
     }
 
     /// Whatever is left is redeemable. Checked at the current share price so it

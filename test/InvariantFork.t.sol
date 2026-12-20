@@ -34,7 +34,7 @@ contract TokenHandler is HandlerBase {
         uint256 balance = token.balanceOf(currentActor);
         ghostLastBalance = balance;
         if (balance == 0) return;
-        address recipient = actors[bound(recipientSeed, 0, actors.length - 1)];
+        address recipient = actorAt(bound(recipientSeed, 0, actorCount() - 1));
         amount = bound(amount, 1, balance);
         token.transfer(recipient, amount);
         ghostTransfers += 1;
