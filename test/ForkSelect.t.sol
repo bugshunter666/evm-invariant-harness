@@ -17,9 +17,12 @@ import {InvariantBase} from "../src/harness/InvariantBase.sol";
 /// repository does not need a node for the offline suite; the workflow requires
 /// them to have run, so a skip cannot hide there.
 ///
-/// Every test restores RPC_URL and FORK_BLOCK before it returns. `vm.setEnv`
-/// changes the process environment, which outlives the test: without this the
-/// value leaks into InvariantFork's setUp and a skip turns into a failure.
+/// These tests only run when FORK_SWITCH_TEST is set, which is what the
+/// `fork-switch` workflow does after starting anvil. `vm.setEnv` changes the
+/// process environment and it outlives the test, so a test that set RPC_URL in
+/// the offline suite would hand a live URL to InvariantFork and turn its skip
+/// into a failure. Gating on an explicit switch keeps the offline suite free of
+/// any environment change, and every test still restores what it changed.
 contract ForkSelect is InvariantBase {
     string internal savedRpc;
     string internal savedBlock;
@@ -38,7 +41,16 @@ contract ForkSelect is InvariantBase {
         vm.setEnv("FORK_BLOCK", savedBlock);
     }
 
+    function _enabled() internal returns (bool) {
+        if (vm.envOr("FORK_SWITCH_TEST", uint256(0)) == 0) {
+            vm.skip(true);
+            return false;
+        }
+        return true;
+    }
+
     function test_selectFork_is_true_when_an_rpc_is_configured() public {
+        if (!_enabled()) return;
         vm.setEnv("RPC_URL", vm.envOr("LOCAL_RPC", string("http://127.0.0.1:8545")));
         vm.setEnv("FORK_BLOCK", "0");
         bool ok;
@@ -57,6 +69,7 @@ contract ForkSelect is InvariantBase {
     }
 
     function test_selectFork_pins_the_block_when_one_is_configured() public {
+        if (!_enabled()) return;
         uint256 pinned = vm.envOr("PIN_BLOCK", uint256(2));
         vm.setEnv("RPC_URL", vm.envOr("LOCAL_RPC", string("http://127.0.0.1:8545")));
         vm.setEnv("FORK_BLOCK", vm.toString(pinned));
@@ -77,9 +90,10 @@ contract ForkSelect is InvariantBase {
     }
 
     function test_selectFork_is_false_without_an_rpc() public {
+        string memory current = vm.envOr("RPC_URL", string(""));
         vm.setEnv("RPC_URL", "");
         bool ok = _selectFork();
-        _restore();
+        vm.setEnv("RPC_URL", current);
         assertFalse(ok, "no RPC must mean no fork, so the suite skips");
     }
 }
