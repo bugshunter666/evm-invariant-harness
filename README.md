@@ -19,7 +19,7 @@ ships with runs offline: no RPC, no API key, no fork.
 ```bash
 git clone https://github.com/bugshunter666/evm-invariant-harness
 cd evm-invariant-harness
-forge test            # offline suite: 6 tests, 4 invariants, no network
+forge test            # offline suite: 22 tests, 4 invariants, no network
 ```
 
 The fork suite skips itself unless you give it a target:
