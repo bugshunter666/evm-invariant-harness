@@ -34,6 +34,37 @@ forge test --match-contract InvariantFork -vv
 `FORK_BLOCK` is optional, but pin it. Without a pinned block the chain head moves
 under you and a run that passed cannot be repeated.
 
+## Proofs, not just fuzzing
+
+A fuzzer is evidence: it can only fail on the inputs it tried. The same handler
+arithmetic can be proved for every input instead. `test/symbolic/HarnessBounded.t.sol`
+runs under [Halmos](https://github.com/a16z/halmos), which treats the arguments as
+symbols and asks whether any value breaks the assertion:
+
+```bash
+halmos --contract HarnessBounded
+```
+
+```
+[PASS] check_boundedAmountIsZeroOnlyWhenNothingIsAvailable(uint256) (paths: 1, time: 0.04s)
+[PASS] check_boundedAmountStaysInsideTheRange(uint256,uint256) (paths: 19, time: 0.33s)
+Symbolic test result: 2 passed; 0 failed; time: 0.48s
+```
+
+That run is from 20 December 2026, Halmos 0.1.13, and it is the whole run. It
+proves the two properties a handler depends on: with nothing available the
+bounded amount is zero, and otherwise it is never zero and never above what is
+available.
+
+**What is not proved.** `test/symbolic/VaultSymbolic.t.sol` states the vault
+round-trip claim, and Halmos does not finish it: the expression multiplies and
+divides the same symbolic value, and the solver times out even when the input is
+narrowed to 16 bits. It is kept in the repository with this note rather than
+deleted, because "the solver could not do it" is a result worth recording, and
+the fuzz suite is what covers that claim today. The bounded proofs above are
+small on purpose: a proof you can reproduce in half a second is worth more than
+a claim nobody can re-run.
+
 ## The method, in five steps
 
 1. **Name the money.** Before reading code, write down what value the contract
