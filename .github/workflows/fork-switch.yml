@@ -1,0 +1,33 @@
+name: fork-switch
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  fork-switch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - name: Start anvil
+        run: |
+          # The fork switch is tested against a local chain, so the job provides
+          # one. Four blocks give FORK_BLOCK something to pin.
+          anvil --port 8545 --silent > /tmp/anvil.log 2>&1 &
+          sleep 6
+          for i in 1 2 3 4; do cast rpc --rpc-url http://127.0.0.1:8545 evm_mine > /dev/null; done
+
+      - name: The fork switch must run, not skip, when a chain answers
+        run: |
+          set -e
+          forge test --match-contract ForkSelect -vv | tee /tmp/fork-switch.log
+          grep -q "3 passed" /tmp/fork-switch.log || { echo "the fork switch tests did not run"; exit 1; }
+          if grep -q "SKIP" /tmp/fork-switch.log; then echo "a fork switch test skipped with a chain available"; exit 1; fi
