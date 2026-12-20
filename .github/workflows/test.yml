@@ -1,0 +1,31 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  forge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - name: Build
+        run: forge build --sizes
+
+      - name: Test (offline suite)
+        run: forge test -vv
+
+      - name: Fork suite is opt-in
+        run: |
+          # Without RPC_URL the fork suite skips itself. This step proves the
+          # skip is a skip and not a silent pass.
+          forge test --match-contract InvariantFork -vv | tee /tmp/fork.log
+          grep -q "SKIP" /tmp/fork.log || grep -q "No tests to run" /tmp/fork.log
