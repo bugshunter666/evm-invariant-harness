@@ -56,6 +56,15 @@ proves the two properties a handler depends on: with nothing available the
 bounded amount is zero, and otherwise it is never zero and never above what is
 available.
 
+The same command runs in CI on every push, in `.github/workflows/proofs.yml`, so
+a change that breaks one of those properties fails the build rather than waiting
+for someone to remember to run Halmos. Two commands to reproduce everything here:
+
+```bash
+forge test                 # the fuzz and unit suites, offline
+halmos --contract HarnessBounded   # the two proofs, every input
+```
+
 **What is not proved.** `test/symbolic/VaultSymbolic.t.sol` states the vault
 round-trip claim, and Halmos does not finish it: the expression multiplies and
 divides the same symbolic value, and the solver times out even when the input is
